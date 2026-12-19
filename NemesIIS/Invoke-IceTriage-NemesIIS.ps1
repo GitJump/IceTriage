@@ -3,7 +3,7 @@
     IceTriage - triage of selected high-impact vulnerabilities, server by server: what do we have and is it exposed, is it
     fixed and does the fix work, and are there signs of exploitation.
 
-    Release 1.0.0, build a9dd671 (engine 0.15.0, built 2026-12-19 12:38). Campaigns in this build:
+    IceTriage NemesIIS 1.0.0, build 24f7575 (engine 0.16.0, built 2026-12-19 13:54). Campaigns in this build:
       2026-12-NemesIIS 1.0.0 (active): NemesIIS, IIS access bypass and iis2bleed (December 2026) - CVE-2026-142748, CVE-2026-105519, CVE-2026-145705
       2026-12-EtherSnake 1.0.0 (active, hunt): EtherSnake backdoor after NemesIIS exploitation
 
@@ -227,7 +227,7 @@
     .\Invoke-IceTriage.ps1 -ComputerName web01,web02 -Credential (Get-Credential) -OutputPath D:\Reports
 
 .NOTES
-    Tool     : IceTriage 1.0.0 (build a9dd671, engine 0.15.0)
+    Tool     : IceTriage NemesIIS 1.0.0 (build 24f7575, engine 0.16.0)
     Author   : Thomas Friis Poulsen (GitJump)
     Based on : NemesIIS Triage 1.1.1, which is based on Invoke-NemesIISScan 3.4 by Peter Schmidt (MIT license),
                https://github.com/peterschmidtdk/NemesIIS-Scan. Code derived from it keeps that notice.
@@ -278,17 +278,17 @@ param(
     [switch]$KeyRotationCheck
 )
 
-# IceTriage 1.0.0 (build a9dd671, engine 0.15.0) - https://github.com/GitJump/IceTriage
+# IceTriage NemesIIS 1.0.0 (build 24f7575, engine 0.16.0) - https://github.com/GitJump/IceTriage
 # Copyright (c) 2026 Thomas Friis Poulsen (GitJump). MIT License.
 # Based on NemesIIS Triage 1.1.1, which is based on Invoke-NemesIISScan 3.4 by Peter Schmidt (MIT license),
 # https://github.com/peterschmidtdk/NemesIIS-Scan. Copyright (c) 2026 Peter Schmidt. Code derived from it keeps this notice.
-# Built by tools/Build-IceTriage.ps1 from commit a9dd671 on 2026-12-19 12:38. Do not edit: change the sources and build again.
+# Built by tools/Build-IceTriage.ps1 from commit 24f7575 on 2026-12-19 13:54. Do not edit: change the sources and build again.
 
 #region Build stamp and embedded data -----------------------------------------------------------------------
 $IceFactSchema = '1.0'
 $IceBuild = @{
-    BuildId = 'a9dd671'
-    Built = '2026-12-19 12:38'
+    BuildId = '24f7575'
+    Built = '2026-12-19 13:54'
     Campaigns = @(
         '2026-12-NemesIIS'
         '2026-12-EtherSnake'
@@ -307,12 +307,12 @@ $IceBuild = @{
             Version = '0.2.0'
         }
     )
-    Commit = 'a9dd671'
+    Commit = '24f7575'
     Components = @(
         @{
             Id = 'core'
             Type = 'core'
-            Version = '0.15.0'
+            Version = '0.16.0'
         }
         @{
             Id = 'baseline'
@@ -401,9 +401,10 @@ $IceBuild = @{
         }
     )
     Dirty = $false
-    Engine = '0.15.0'
+    Engine = '0.16.0'
     FactSchema = '1.0'
     Release = '1.0.0'
+    ReleaseName = 'NemesIIS'
     Tool = 'IceTriage'
 }
 $IceCampaignParameterNames = @(
@@ -5133,7 +5134,7 @@ function Get-IceScanTool {
     # Tool and version for headers and the console: the release when the build has one (tools/Build-IceRelease.ps1),
     # otherwise the engine version.
     param($Build)
-    if ("$($Build.Release)") { 'IceTriage {0} (build {1}, engine {2})' -f $Build.Release, $Build.BuildId, $Build.Engine }
+    if ("$($Build.Release)") { '{0} {1} (build {2}, engine {3})' -f $(if ("$($Build.ReleaseName)") { "IceTriage $($Build.ReleaseName)" } else { 'IceTriage' }), $Build.Release, $Build.BuildId, $Build.Engine }
     else { 'IceTriage {0} build {1}' -f $Build.Engine, $Build.BuildId }
 }
 
@@ -5760,7 +5761,7 @@ function New-IceHtmlReport {
 
     # ---- Build stamp ----
     [void]$sb.Append('<section><h2>Build</h2><div class="kv">')
-    if ("$($Build.Release)") { [void]$sb.AppendFormat('<b>Release</b><span>{0}</span>', (ConvertTo-IceHtmlText $Build.Release)) }
+    if ("$($Build.Release)") { [void]$sb.AppendFormat('<b>Release</b><span>{0}</span>', (ConvertTo-IceHtmlText ("$($Build.ReleaseName) $($Build.Release)").Trim())) }
     [void]$sb.AppendFormat('<b>Build</b><span>{0}</span><b>Engine</b><span>{1}</span><b>Built</b><span>{2}</span><b>Fact schema</b><span>{3}</span></div>',
         (ConvertTo-IceHtmlText $Build.BuildId), (ConvertTo-IceHtmlText $Build.Engine), (ConvertTo-IceHtmlText $Build.Built), (ConvertTo-IceHtmlText $Build.FactSchema))
     [void]$sb.Append('<h3>Components</h3><table><thead><tr><th>Type</th><th>Id</th><th>Version</th></tr></thead><tbody>')
