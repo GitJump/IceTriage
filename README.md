@@ -12,9 +12,9 @@ folder, README and disclaimer. Each script holds everything it needs; it never d
 
 | Release | Folder | Covers | Script |
 |---|---|---|---|
-| IceTriage NemesIIS 1.0.0 (2026-12-19) | [NemesIIS](NemesIIS/) | CVE-2026-142748 (NemesIIS), CVE-2026-105519 (IIS access bypass), CVE-2026-145705 (iis2bleed), and a hunt for the EtherSnake backdoor seen after NemesIIS exploitation | `Invoke-IceTriage-NemesIIS.ps1` |
+| IceTriage NemesIIS 1.0.1 (2026-12-19) | [NemesIIS](NemesIIS/) | CVE-2026-142748 (NemesIIS), CVE-2026-105519 (IIS access bypass), CVE-2026-145705 (iis2bleed), and a hunt for the EtherSnake backdoor seen after NemesIIS exploitation | `Invoke-IceTriage-NemesIIS.ps1` |
 
-Download the script from the release (tag `<release>-v<version>`, for example `nemesiis-v1.0.0`) or from its folder,
+Download the script from the release (tag `<release>-v<version>`, for example `nemesiis-v1.0.1`) or from its folder,
 and **read the disclaimer in the release README before you use it**.
 
 > [!WARNING]

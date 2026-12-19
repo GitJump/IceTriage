@@ -5,7 +5,7 @@ IIS with ASP.NET there and exposed, is the fix installed and active, and are the
 many servers through Active Directory and WinRM, or one server locally. What the script cannot determine is reported as UNKNOWN / CHECK MANUALLY,
 never guessed.
 
-IceTriage NemesIIS **1.0.0** (`Invoke-IceTriage-NemesIIS.ps1`) holds two IceTriage campaigns, each with its own checks,
+IceTriage NemesIIS **1.0.1** (`Invoke-IceTriage-NemesIIS.ps1`) holds two IceTriage campaigns, each with its own checks,
 fix tables and version:
 
 - **2026-12-NemesIIS**: three IIS flaws from December 2026: **CVE-2026-142748 (NemesIIS, .NET Framework / ASP.NET)**,
@@ -49,8 +49,9 @@ threat hunt all start from Peter's work, and all credit for the original scanner
 **Thank you, Peter**, for writing and publishing the original scanner so quickly when these flaws were disclosed.
 
 - Developed by **Thomas Friis Poulsen ([GitJump](https://github.com/GitJump))**.
-- Current version: IceTriage NemesIIS **1.0.0** (`Invoke-IceTriage-NemesIIS.ps1`), with campaigns `2026-12-NemesIIS` 1.0.0 and
-  `2026-12-EtherSnake` 1.0.0.
+- Current version: IceTriage NemesIIS **1.0.1** (`Invoke-IceTriage-NemesIIS.ps1`), with campaigns `2026-12-NemesIIS` 1.0.0 and
+  `2026-12-EtherSnake` 1.0.1. 1.0.1 changes only texts: the Defender queries cite their public sources, and the
+  validation record of the hash rule is shorter. Checks, rules and results are the same as in 1.0.0.
 - Requires Windows PowerShell **5.1**. Remote targets need WinRM (5985/5986) and local administrator rights; a local run
   needs an elevated session.
 
@@ -73,7 +74,7 @@ What is different from NemesIIS Triage:
   and their own Defender for Endpoint queries.
 - `-Fast` gives the same verdicts as a normal run; there is no lite scan of servers without IIS.
 
-Look at both and choose the one that fits your needs. The version numbers are independent: IceTriage NemesIIS 1.0.0 is
+Look at both and choose the one that fits your needs. The version numbers are independent: IceTriage NemesIIS 1.x is
 not related to NemesIIS Triage 1.x.
 
 ## Screenshots

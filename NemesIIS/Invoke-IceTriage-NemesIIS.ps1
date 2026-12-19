@@ -3,9 +3,9 @@
     IceTriage - triage of selected high-impact vulnerabilities, server by server: what do we have and is it exposed, is it
     fixed and does the fix work, and are there signs of exploitation.
 
-    IceTriage NemesIIS 1.0.0, build 24f7575 (engine 0.16.0, built 2026-12-19 13:54). Campaigns in this build:
+    IceTriage NemesIIS 1.0.1, build 031a29a (engine 0.16.0, built 2026-12-19 14:14). Campaigns in this build:
       2026-12-NemesIIS 1.0.0 (active): NemesIIS, IIS access bypass and iis2bleed (December 2026) - CVE-2026-142748, CVE-2026-105519, CVE-2026-145705
-      2026-12-EtherSnake 1.0.0 (active, hunt): EtherSnake backdoor after NemesIIS exploitation
+      2026-12-EtherSnake 1.0.1 (active, hunt): EtherSnake backdoor after NemesIIS exploitation
 
     TARGETS
       -ComputerName web01,web02          Names, and/or patterns resolved in Active Directory: -ComputerName '*-web*','WEB-??'
@@ -227,7 +227,7 @@
     .\Invoke-IceTriage.ps1 -ComputerName web01,web02 -Credential (Get-Credential) -OutputPath D:\Reports
 
 .NOTES
-    Tool     : IceTriage NemesIIS 1.0.0 (build 24f7575, engine 0.16.0)
+    Tool     : IceTriage NemesIIS 1.0.1 (build 031a29a, engine 0.16.0)
     Author   : Thomas Friis Poulsen (GitJump)
     Based on : NemesIIS Triage 1.1.1, which is based on Invoke-NemesIISScan 3.4 by Peter Schmidt (MIT license),
                https://github.com/peterschmidtdk/NemesIIS-Scan. Code derived from it keeps that notice.
@@ -278,17 +278,17 @@ param(
     [switch]$KeyRotationCheck
 )
 
-# IceTriage NemesIIS 1.0.0 (build 24f7575, engine 0.16.0) - https://github.com/GitJump/IceTriage
+# IceTriage NemesIIS 1.0.1 (build 031a29a, engine 0.16.0) - https://github.com/GitJump/IceTriage
 # Copyright (c) 2026 Thomas Friis Poulsen (GitJump). MIT License.
 # Based on NemesIIS Triage 1.1.1, which is based on Invoke-NemesIISScan 3.4 by Peter Schmidt (MIT license),
 # https://github.com/peterschmidtdk/NemesIIS-Scan. Copyright (c) 2026 Peter Schmidt. Code derived from it keeps this notice.
-# Built by tools/Build-IceTriage.ps1 from commit 24f7575 on 2026-12-19 13:54. Do not edit: change the sources and build again.
+# Built by tools/Build-IceTriage.ps1 from commit 031a29a on 2026-12-19 14:14. Do not edit: change the sources and build again.
 
 #region Build stamp and embedded data -----------------------------------------------------------------------
 $IceFactSchema = '1.0'
 $IceBuild = @{
-    BuildId = '24f7575'
-    Built = '2026-12-19 13:54'
+    BuildId = '031a29a'
+    Built = '2026-12-19 14:14'
     Campaigns = @(
         '2026-12-NemesIIS'
         '2026-12-EtherSnake'
@@ -303,11 +303,11 @@ $IceBuild = @{
         @{
             Built = ''
             Id = '2026-12-EtherSnake/hunt-rules.psd1'
-            Sha256 = 'bd47ce9643559ca1d0529946e6b1682bc4e3a2af08c0642ca8da4903c12606e5'
-            Version = '0.2.0'
+            Sha256 = '31ff13472522beb4473051367a37888b3987726391340e93ec15a7130261bc00'
+            Version = '0.2.1'
         }
     )
-    Commit = '24f7575'
+    Commit = '031a29a'
     Components = @(
         @{
             Id = 'core'
@@ -397,13 +397,13 @@ $IceBuild = @{
         @{
             Id = '2026-12-EtherSnake'
             Type = 'campaign'
-            Version = '1.0.0'
+            Version = '1.0.1'
         }
     )
     Dirty = $false
     Engine = '0.16.0'
     FactSchema = '1.0'
-    Release = '1.0.0'
+    Release = '1.0.1'
     ReleaseName = 'NemesIIS'
     Tool = 'IceTriage'
 }
@@ -1686,7 +1686,7 @@ function Get-IceCampaignVerdict {
             Status = 'active'
             Title = 'EtherSnake backdoor after NemesIIS exploitation'
             Type = 'hunt'
-            Version = '1.0.0'
+            Version = '1.0.1'
             Why = @(
                 'Actively exploited (CISA KEV) with a follow-on backdoor that survives patching and reboots'
             )
@@ -1708,7 +1708,7 @@ function Get-IceCampaignVerdict {
                     '| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, ProcessId, ProcessCreationTime, ReportId, Staged, Loader, Wrapper'
                     '| order by Timestamp asc'
                 )
-                Source = 'Campaign basis revision 3.1, ES-Q01; indicators ES-IOC-02, ES-IOC-03, ES-IOC-09 (S1 ANY.RUN 2026-12-17; KH-END: S3 Field Effect 2026-12-10)'
+                Source = 'Indicators ES-IOC-02, ES-IOC-03, ES-IOC-09 and the staging folder: ANY.RUN 2026-12-17, https://any.run/cybersecurity-blog/nemesiis-ethersnake-backdoor/; KH-END: Field Effect 2026-12-10, https://fieldeffect.com/blog/nemesiis-how-the-campaign-evolved'
                 Tags = @(
                     'fleet'
                     'process'
@@ -1729,7 +1729,7 @@ function Get-IceCampaignVerdict {
                     '| project Timestamp, DeviceId, DeviceName, EvidenceTable, ActionType, FileName, FolderPath, SHA256, ReportId'
                     '| order by Timestamp asc'
                 )
-                Source = 'Campaign basis revision 3.1, ES-Q02; indicators ES-IOC-01 (S1, S2) and ES-IOC-11 (S1)'
+                Source = 'Indicators ES-IOC-01 and ES-IOC-11: ANY.RUN 2026-12-17, https://any.run/cybersecurity-blog/nemesiis-ethersnake-backdoor/; ES-IOC-01 also eSentire 2026-12-10, https://www.esentire.com/blog/iis-it-over-yet-tracking-nemesiis-exploitation-and-post-compromise-activity'
                 Tags = @(
                     'fleet'
                     'files'
@@ -1755,7 +1755,7 @@ function Get-IceCampaignVerdict {
                     '| project Timestamp, DeviceId, DeviceName, ActionType, Role, RemoteIP, RemoteUrl, RemotePort, InitiatingProcessFileName, InitiatingProcessFolderPath, InitiatingProcessCommandLine, Staged, ReportId'
                     '| order by Timestamp asc'
                 )
-                Source = 'Campaign basis revision 3.1, ES-Q03; indicators ES-IOC-02, ES-IOC-04, ES-IOC-12, ES-IOC-13 (S1 ANY.RUN 2026-12-17)'
+                Source = 'Indicators ES-IOC-02, ES-IOC-04, ES-IOC-12, ES-IOC-13: ANY.RUN 2026-12-17, https://any.run/cybersecurity-blog/nemesiis-ethersnake-backdoor/'
                 Tags = @(
                     'fleet'
                 )
@@ -1778,7 +1778,7 @@ function Get-IceCampaignVerdict {
                     '   | project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, Context = InitiatingProcessCommandLine, ReportId)'
                     '| order by Timestamp asc'
                 )
-                Source = 'Campaign basis revision 3.1, ES-Q04 (selectors from S1 ANY.RUN 2026-12-17)'
+                Source = 'Task and Startup names and the staging folder: ANY.RUN 2026-12-17, https://any.run/cybersecurity-blog/nemesiis-ethersnake-backdoor/'
                 Tags = @(
                     'fleet'
                     'files'
@@ -1798,7 +1798,7 @@ function Get-IceCampaignVerdict {
                     '| where Timestamp >= startUtc and (DeviceName =~ server or DeviceName startswith strcat(server, "."))'
                     '| summarize Events = count(), FirstObservedUtc = min(Timestamp), LastObservedUtc = max(Timestamp) by DeviceId, DeviceName, Table'
                 )
-                Source = 'Campaign basis revision 3.1, ES-Q06 (with the server line of the NemesIIS queries)'
+                Source = 'IceTriage telemetry check (no indicators), with the server line of the NemesIIS queries'
                 Tags = @(
                     'unreachable'
                     'strong'
@@ -1860,7 +1860,7 @@ function Get-IceCampaignVerdict {
                 Title = 'Exact verified EtherSnake file hash'
                 Validation = @{
                     Date = '2026-12-19'
-                    ReportRef = 'Pilot 2026-12-19, build b6cb96c: 38 of 44 servers collected, 0 matches, no hunt.staging gaps; positive control over WinRM; Defender ES-Q01..Q06 and C1/C2 run (maintainer notes: Kampagner/2026-12-EtherSnake/Pilot)'
+                    ReportRef = 'Pilot 2026-12-19, build b6cb96c: 0 matches, no hunt.staging gaps, positive control over WinRM, Defender queries run; the full record is kept privately by the maintainer'
                 }
             }
         )
@@ -1883,8 +1883,8 @@ function Get-IceCampaignVerdict {
         Catalog    = @{
             IndicatorsSha256 = 'badc667e13fbc357af622a3c506c5c3c3a436a56902f5008d6aec37f04ca1f63'
             IndicatorsVersion = '0.2.0'
-            RulesSha256 = 'bd47ce9643559ca1d0529946e6b1682bc4e3a2af08c0642ca8da4903c12606e5'
-            RulesVersion = '0.2.0'
+            RulesSha256 = '31ff13472522beb4473051367a37888b3987726391340e93ec15a7130261bc00'
+            RulesVersion = '0.2.1'
         }
     }
 )
