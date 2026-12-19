@@ -1,0 +1,14 @@
+# Scan output can contain server names, findings, command lines, file paths and IP addresses: keep it out of the repository.
+# Default output folder (-OutputPath): IceTriage-yyyyMMdd-HHmm
+IceTriage-2*/
+Reports/
+Output/
+Live/
+Full/
+*.csv
+*.json
+*.kql
+Report.html
+Missing-Servers.txt
+*.log
+*.tmp
