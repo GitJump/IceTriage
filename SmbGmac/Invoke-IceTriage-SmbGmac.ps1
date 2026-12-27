@@ -3,7 +3,7 @@
     IceTriage - triage of selected high-impact vulnerabilities, server by server: what do we have and is it exposed, is it
     fixed and does the fix work, and are there signs of exploitation.
 
-    IceTriage SmbGmac 1.0.0, build 0333c6c (engine 0.23.0, built 2026-12-26 19:19). Campaigns in this build:
+    IceTriage SmbGmac 1.1.0, build 4f8bf1d (engine 0.26.2, built 2026-12-27 12:29). Campaigns in this build:
       2026-12-SmbGmac 1.0.0 (active): SMB AES-GMAC signing nonce reuse (December 2026) - CVE-2026-126983
 
     TARGETS
@@ -18,6 +18,7 @@
       -Fast             Less work per server, same verdicts: the Windows feature query only on IIS servers without an
                         ASP.NET signal; update history and event logs only back to 45 days before the earliest fix of
                         the campaigns; remote jobs start before the local collection; sessions without a user profile.
+      -SkipServerSettings  Do not read the Windows Firewall and audit settings.
 
     OUTPUT (in -OutputPath)
       Report.html, Summary.csv, ManualChecks.csv, ProbeStates.csv, Verdicts.json and Facts.json (the collected facts; a
@@ -60,8 +61,14 @@
 
 .DESCRIPTION
     Collection and evaluation are separate. On each target only read-only probes run; they return facts. The verdicts are
-    computed on the scanning machine from those facts, by the rules of the campaigns in this build. Anything that could not
-    be read is reported as a probe state (LIMITED, UNAVAILABLE, ERROR) and as a manual check, never as a silent "clean".
+    computed on the scanning machine from those facts, by the rules of the campaigns in this build.
+
+    What could not be read is shown, but not always as a manual check:
+    - A server that could not be collected has no probe states; it is CHECK MANUALLY with a manual check.
+    - A probe with the state ERROR or UNAVAILABLE gives a manual check, a probe with the state LIMITED gives a note.
+    - Windows Firewall and audit settings are information: what could not be read is UNKNOWN there, without a manual check.
+    - A hunt probe with the state UNAVAILABLE or LIMITED is a hunt gap instead (HuntGaps, Coverage.csv).
+    ProbeStates.csv has the state of every probe of the servers that were collected.
 
     The script never downloads anything at run time. Catalogs and fix matrices are embedded at build time; their dates are
     shown in the report.
@@ -104,8 +111,17 @@
       date of the campaigns. Get-HotFix and the CBS packages are always read.
     - The remote jobs start first and the local server is collected while they run; WinRM sessions use
       -NoMachineProfile.
-    Every probe still runs on every server (no lite scan of servers without IIS, unlike NemesIIS Triage -Fast).
+    -Fast itself leaves no probe out (no lite scan of servers without IIS, unlike NemesIIS Triage -Fast). A probe can still
+    be left out for another reason: an option, an older Windows version, or an earlier process that could not be ended.
     Summary.csv always has ScanSeconds, so slow servers can be found.
+.PARAMETER SkipServerSettings
+    Does not read the Windows Firewall state and the audit policy. They are read by default and shown as information: they
+    never change an action, a manual check or an exit code. They are read in up to two child processes (powershell.exe),
+    each with a time budget of 20 seconds. When the budget is used up, the script tries to end the process; starting and
+    ending it can take longer. If it cannot be ended, the probe state is ERROR and no further settings process is started on
+    that server. Versions older than Windows Server 2016 are skipped when the Windows build could be read; if not, the
+    script tries to read the settings there too. Small declarations are compiled on the server (Add-Type, csc.exe), which uses temporary files.
+    Security monitoring may notice both. -Fast does not turn them off.
 .PARAMETER Conservative
     Never claims PATCHED on fix matrix rows that are not verified against the vendor (Verified is not true): a server
     whose verdict relies on such a row (the rows its campaign rules name; otherwise any row of the campaign) is reported
@@ -207,8 +223,9 @@
     console input (for example powershell -File started from PowerShell ISE).
 .PARAMETER RMM
     Exit codes: 2 = at least one INVESTIGATE / PATCH REQUIRED / ESCALATE, 1 = anything else that is not PATCHED, NOT
-    EXPOSED or NO PATCH VERDICT, or an incomplete -DeepHunt, 0 = all clear (NO PATCH VERDICT: a build of hunt campaigns
-    only found nothing and had no blind spot).
+    EXPOSED or NO PATCH VERDICT, or an incomplete -DeepHunt, 0 = no action from the verdicts (NO PATCH VERDICT: a
+    build of hunt campaigns only found nothing and had no blind spot). 0 does not mean that everything was read: manual
+    checks, Windows Firewall and auditing do not count.
 
 .EXAMPLE
     .\Invoke-IceTriage.ps1
@@ -220,7 +237,7 @@
     .\Invoke-IceTriage.ps1 -ComputerName web01,web02 -Credential (Get-Credential) -OutputPath D:\Reports
 
 .NOTES
-    Tool     : IceTriage SmbGmac 1.0.0 (build 0333c6c, engine 0.23.0)
+    Tool     : IceTriage SmbGmac 1.1.0 (build 4f8bf1d, engine 0.26.2)
     Author   : Thomas Friis Poulsen (GitJump)
     Based on : NemesIIS Triage 1.1.1, which is based on Invoke-NemesIISScan 3.4 by Peter Schmidt (MIT license),
                https://github.com/peterschmidtdk/NemesIIS-Scan. Code derived from it keeps that notice.
@@ -237,6 +254,7 @@ param(
     [string]$OutputPath = (Join-Path (Get-Location) ('IceTriage-{0:yyyyMMdd-HHmm}' -f (Get-Date))),
     [ValidateRange(1, 64)][int]$ThrottleLimit = 16,
     [switch]$Fast,
+    [switch]$SkipServerSettings,
     [switch]$PreCheck,
     [ValidateRange(1, 30)][int]$PreCheckTimeoutSec = 3,
     [switch]$SkipStale,
@@ -267,32 +285,39 @@ param(
     [switch]$RMM
 )
 
-# IceTriage SmbGmac 1.0.0 (build 0333c6c, engine 0.23.0) - https://github.com/GitJump/IceTriage
+# IceTriage SmbGmac 1.1.0 (build 4f8bf1d, engine 0.26.2) - https://github.com/GitJump/IceTriage
 # Copyright (c) 2026 Thomas Friis Poulsen (GitJump). MIT License.
 # Based on NemesIIS Triage 1.1.1, which is based on Invoke-NemesIISScan 3.4 by Peter Schmidt (MIT license),
 # https://github.com/peterschmidtdk/NemesIIS-Scan. Copyright (c) 2026 Peter Schmidt. Code derived from it keeps this notice.
-# Built by tools/Build-IceTriage.ps1 from commit 0333c6c on 2026-12-26 19:19. Do not edit: change the sources and build again.
+# Built by tools/Build-IceTriage.ps1 from commit 4f8bf1d on 2026-12-27 12:29. Do not edit: change the sources and build again.
 
 #region Build stamp and embedded data -----------------------------------------------------------------------
 $IceFactSchema = '1.0'
 $IceBuild = @{
-    BuildId = '0333c6c'
-    Built = '2026-12-26 19:19'
+    BuildId = '4f8bf1d'
+    Built = '2026-12-27 12:29'
     Campaigns = @(
         '2026-12-SmbGmac'
     )
-    Catalogs = @()
-    Commit = '0333c6c'
+    Catalogs = @(
+        @{
+            Built = '2026-12-26'
+            Id = 'catalogs/lifecycle/windows-server.psd1'
+            Sha256 = 'aff9d1cb5c62c38859671eaf29474fe3f0d100af6582e63075e3bc7e7da5c2c2'
+            Version = '0.1.0'
+        }
+    )
+    Commit = '4f8bf1d'
     Components = @(
         @{
             Id = 'core'
             Type = 'core'
-            Version = '0.23.0'
+            Version = '0.26.2'
         }
         @{
             Id = 'baseline'
             Type = 'baseline'
-            Version = '0.1.0'
+            Version = '0.3.0'
         }
         @{
             Id = 'inventory.os'
@@ -303,6 +328,16 @@ $IceBuild = @{
             Id = 'patch.reboot'
             Type = 'probe'
             Version = '0.1.0'
+        }
+        @{
+            Id = 'config.firewall'
+            Type = 'probe'
+            Version = '0.3.0'
+        }
+        @{
+            Id = 'config.audit'
+            Type = 'probe'
+            Version = '0.3.0'
         }
         @{
             Id = 'config.smb'
@@ -316,11 +351,73 @@ $IceBuild = @{
         }
     )
     Dirty = $false
-    Engine = '0.23.0'
+    Engine = '0.26.2'
     FactSchema = '1.0'
-    Release = '1.0.0'
+    Release = '1.1.0'
     ReleaseName = 'SmbGmac'
     Tool = 'IceTriage'
+}
+$IceLifecycle = @{
+    Built = '2026-12-26'
+    Rows = @(
+        @{
+            Build = 7601
+            EsuEnd = '2024-01-09'
+            ExtendedEnd = '2020-01-14'
+            MainstreamEnd = '2015-01-13'
+            Product = 'Windows Server 2008 R2'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2008-r2'
+        }
+        @{
+            Build = 9200
+            EsuEnd = '2026-10-13'
+            ExtendedEnd = '2023-10-10'
+            MainstreamEnd = '2018-10-09'
+            Product = 'Windows Server 2012'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2012'
+        }
+        @{
+            Build = 9600
+            EsuEnd = '2026-10-13'
+            ExtendedEnd = '2023-10-10'
+            MainstreamEnd = '2018-10-09'
+            Product = 'Windows Server 2012 R2'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2012-r2'
+        }
+        @{
+            Build = 14393
+            EsuEnd = '2030-01-08'
+            ExtendedEnd = '2027-01-12'
+            MainstreamEnd = '2022-01-11'
+            Product = 'Windows Server 2016'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2016'
+        }
+        @{
+            Build = 17763
+            EsuEnd = ''
+            ExtendedEnd = '2029-01-09'
+            MainstreamEnd = '2024-01-09'
+            Product = 'Windows Server 2019'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2019'
+        }
+        @{
+            Build = 20348
+            EsuEnd = ''
+            ExtendedEnd = '2031-10-14'
+            MainstreamEnd = '2026-10-13'
+            Product = 'Windows Server 2022'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2022'
+        }
+        @{
+            Build = 26100
+            EsuEnd = ''
+            ExtendedEnd = '2034-11-14'
+            MainstreamEnd = '2029-11-13'
+            Product = 'Windows Server 2025'
+            Source = 'https://learn.microsoft.com/en-us/lifecycle/products/windows-server-2025'
+        }
+    )
+    Version = '0.1.0'
 }
 $IceCampaignParameterNames = @()
 $IceCampaigns = @(
@@ -1114,6 +1211,342 @@ function Get-IcePatchReboot {
     $res
 }
 
+    # Probe config.firewall 0.3.0: src/probes/config/Firewall
+function Get-IceConfigFirewall {
+    $res = @{ Id = 'config.firewall'; Version = '0.3.0'; State = 'OK'; Detail = ''; Data = @{} }
+    $d = $res.Data
+    $expected = @('Domain', 'Private', 'Public')
+    $profiles = @{}
+    $profileRead = 'OK'
+    try {
+        $rows = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
+        foreach ($row in $rows) {
+            $name = "$($row.Name)"
+            if ($name -in $expected) {
+                if (-not $profiles.ContainsKey($name)) { $profiles[$name] = New-Object System.Collections.Generic.List[object] }
+                $profiles[$name].Add($row)
+            }
+        }
+    }
+    catch {
+        $profileRead = if ("$($_.FullyQualifiedErrorId)" -like '*CommandNotFoundException*') { 'UNSUPPORTED' } else { 'ERROR' }
+    }
+
+    $profileFacts = New-Object System.Collections.Generic.List[object]
+    $observed = 0
+    $complete = 0
+    foreach ($name in $expected) {
+        $enabled = $null
+        $enabledState = 'UNKNOWN'
+        $inbound = 'UNKNOWN'
+        $inboundState = 'UNKNOWN'
+        $readState = 'OK'
+        if ($profileRead -ne 'OK') { $readState = $profileRead }
+        elseif (-not $profiles.ContainsKey($name)) { $readState = 'MISSING' }
+        elseif ($profiles[$name].Count -ne 1) { $readState = 'DUPLICATE' }
+        else {
+            $observed++
+            $row = $profiles[$name][0]
+            if ($row.Enabled -is [bool]) {
+                $enabled = $row.Enabled
+                $enabledState = 'OK'
+            }
+            elseif ("$($row.Enabled)" -ieq 'True' -or "$($row.Enabled)" -ieq 'False') {
+                $enabled = "$($row.Enabled)" -ieq 'True'
+                $enabledState = 'OK'
+            }
+            $action = "$($row.DefaultInboundAction)"
+            if ($action -cin 'Allow', 'Block', 'NotConfigured', 'NotSpecified') {
+                $inbound = $action
+                if ($action -cin 'Allow', 'Block') { $inboundState = 'OK' }
+            }
+            if ($enabledState -eq 'OK' -and $inboundState -eq 'OK') { $complete++ }
+            elseif ($readState -eq 'OK') { $readState = 'INCOMPLETE' }
+        }
+        $profileFacts.Add([ordered]@{
+                Name = $name
+                Source = 'ActiveStore'
+                Enabled = $enabled
+                EnabledState = $enabledState
+                DefaultInboundAction = $inbound
+                InboundActionState = $inboundState
+                ReadState = $readState
+            })
+    }
+    $d.Profiles = $profileFacts.ToArray()
+
+    $networkRead = 'OK'
+    $active = New-Object System.Collections.Generic.List[string]
+    try {
+        foreach ($network in @(Get-NetConnectionProfile -ErrorAction Stop)) {
+            $category = "$($network.NetworkCategory)"
+            $mapped = switch -CaseSensitive ($category) {
+                'DomainAuthenticated' { 'Domain' }
+                'Private' { 'Private' }
+                'Public' { 'Public' }
+                default { 'UNKNOWN' }
+            }
+            if (-not $active.Contains($mapped)) { $active.Add($mapped) }
+            if ($mapped -eq 'UNKNOWN') { $networkRead = 'LIMITED' }
+        }
+    }
+    catch {
+        $networkRead = if ("$($_.FullyQualifiedErrorId)" -like '*CommandNotFoundException*') { 'UNSUPPORTED' } else { 'ERROR' }
+    }
+    $activeCategories = @($active.ToArray() | Sort-Object -Unique)
+    $d.ActiveNetworkProfiles = [ordered]@{
+        Categories = $activeCategories
+        ReadState = $networkRead
+        Observation = if ($networkRead -eq 'OK' -and $activeCategories.Count -eq 0) { 'NONE OBSERVED' } elseif ($networkRead -eq 'OK') { 'OBSERVED' } else { 'UNKNOWN' }
+        NoActiveCategoriesObserved = ($networkRead -eq 'OK' -and $activeCategories.Count -eq 0)
+    }
+
+    $services = New-Object System.Collections.Generic.List[object]
+    foreach ($serviceName in @('MpsSvc', 'BFE')) {
+        $status = 'UNKNOWN'
+        $readState = 'OK'
+        $errorCode = ''
+        try {
+            $service = Get-Service -Name $serviceName -ErrorAction Stop
+            $candidate = "$($service.Status)"
+            if ($candidate -in 'Running', 'Stopped', 'StartPending', 'StopPending', 'ContinuePending', 'PausePending', 'Paused') {
+                $status = $candidate
+            }
+            else {
+                $readState = 'ERROR'
+                $errorCode = 'INVALID_SERVICE_STATUS'
+            }
+        }
+        catch {
+            if ("$($_.FullyQualifiedErrorId)" -like 'NoServiceFoundForGivenName*') {
+                $status = 'NOT FOUND'
+                $readState = 'ERROR'
+                $errorCode = 'SERVICE_NOT_FOUND'
+            }
+            else {
+                $readState = 'ERROR'
+                $errorCode = if ($_.Exception -is [System.UnauthorizedAccessException]) { 'ACCESS_DENIED' } else { 'SERVICE_READ_FAILED' }
+            }
+        }
+        $services.Add([ordered]@{ Name = $serviceName; Status = $status; ReadState = $readState; ErrorCode = $errorCode })
+    }
+    $d.Services = $services.ToArray()
+    $d.Coverage = [ordered]@{
+        ExpectedProfiles = 3
+        ObservedProfiles = $observed
+        CompleteProfiles = $complete
+        RequiredFields = @('Enabled', 'DefaultInboundAction')
+    }
+
+    $problems = New-Object System.Collections.Generic.List[string]
+    if ($profileRead -eq 'UNSUPPORTED') { $res.State = 'UNAVAILABLE'; $problems.Add('Effective firewall profiles are unsupported on this system.') }
+    elseif ($observed -ne 3 -or $complete -ne 3) { $res.State = 'LIMITED'; $problems.Add('One or more effective firewall profiles or required fields could not be read.') }
+    if ($networkRead -ne 'OK') {
+        if ($res.State -eq 'OK') { $res.State = 'LIMITED' }
+        $problems.Add('Active network categories are incomplete or unavailable.')
+    }
+    if (@($services | Where-Object { $_.ReadState -ne 'OK' }).Count) {
+        if ($res.State -eq 'OK') { $res.State = 'LIMITED' }
+        $problems.Add('One or more supporting firewall service states could not be read.')
+    }
+    $res.Detail = $problems -join ' '
+    $res
+}
+
+    # Probe config.audit 0.3.0: src/probes/config/Audit
+function Get-IceConfigAudit {
+    $res = @{ Id = 'config.audit'; Version = '0.3.0'; State = 'OK'; Detail = ''; Data = @{} }
+    $d = $res.Data
+    $nativeSource = @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace IceTriage.Wssb
+{
+    public static class AuditPolicyNative
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AuditPolicyInformation
+        {
+            public Guid AuditSubCategoryGuid;
+            public uint AuditingInformation;
+            public Guid AuditCategoryGuid;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool AuditQuerySystemPolicy(Guid[] pSubCategoryGuids, uint dwPolicyCount, out IntPtr ppAuditPolicy);
+
+        [DllImport("advapi32.dll")]
+        private static extern void AuditFree(IntPtr buffer);
+
+        public static uint Query(string subcategoryGuid)
+        {
+            IntPtr buffer = IntPtr.Zero;
+            Guid requestedGuid = new Guid(subcategoryGuid);
+            Guid[] ids = new Guid[] { requestedGuid };
+            if (!AuditQuerySystemPolicy(ids, 1, out buffer))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            try
+            {
+                return ParsePolicy(buffer, requestedGuid.ToString());
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) { AuditFree(buffer); }
+            }
+        }
+
+        public static uint ParsePolicy(IntPtr buffer, string expectedSubcategoryGuid)
+        {
+            if (buffer == IntPtr.Zero) { throw new InvalidOperationException("The audit policy buffer is null."); }
+            AuditPolicyInformation info = (AuditPolicyInformation)Marshal.PtrToStructure(buffer, typeof(AuditPolicyInformation));
+            Guid expected = new Guid(expectedSubcategoryGuid);
+            if (info.AuditSubCategoryGuid != expected)
+            {
+                throw new InvalidOperationException("The audit policy subcategory did not match the request.");
+            }
+            return info.AuditingInformation;
+        }
+
+        public static string GetState(uint flags)
+        {
+            switch (flags)
+            {
+                case 1: return "SUCCESS";
+                case 2: return "FAILURE";
+                case 3: return "SUCCESS_AND_FAILURE";
+                // AuditQuerySystemPolicy reports "No Auditing" as 0 (POLICY_AUDIT_EVENT_UNCHANGED); 4 is also documented.
+                case 0: return "NONE";
+                case 4: return "NONE";
+                default: return "UNKNOWN";
+            }
+        }
+    }
+}
+'@
+    $policyFacts = New-Object System.Collections.Generic.List[object]
+    try {
+        if (-not ('IceTriage.Wssb.AuditPolicyNative' -as [type])) {
+            Add-Type -TypeDefinition $nativeSource -ErrorAction Stop
+        }
+        foreach ($policy in @(
+                @{ Name = 'ProcessCreation'; Guid = '0CCE922B-69AE-11D9-BED3-505054503030' }
+                @{ Name = 'Logon'; Guid = '0CCE9215-69AE-11D9-BED3-505054503030' }
+            )) {
+            $flags = $null
+            $readState = 'OK'
+            $errorCode = ''
+            $state = 'UNKNOWN'
+            $success = $null
+            $failure = $null
+            try {
+                $flags = [IceTriage.Wssb.AuditPolicyNative]::Query($policy.Guid)
+                $state = [IceTriage.Wssb.AuditPolicyNative]::GetState([uint32]$flags)
+                if ($state -ne 'UNKNOWN') {
+                    $success = ([uint32]$flags -band 1) -ne 0
+                    $failure = ([uint32]$flags -band 2) -ne 0
+                }
+            }
+            catch {
+                $readState = 'ERROR'
+                $exception = $_.Exception
+                $accessDenied = $false
+                while ($exception) {
+                    if ($exception -is [System.UnauthorizedAccessException] -or
+                        ($exception -is [System.ComponentModel.Win32Exception] -and $exception.NativeErrorCode -eq 5)) {
+                        $accessDenied = $true
+                    }
+                    $exception = $exception.InnerException
+                }
+                $errorCode = if ($accessDenied) { 'ACCESS_DENIED' } else { 'QUERY_FAILED' }
+            }
+            $policyFacts.Add([ordered]@{
+                    Name = $policy.Name
+                    SubcategoryGuid = $policy.Guid
+                    State = $state
+                    Success = $success
+                    Failure = $failure
+                    ReadState = $readState
+                    ErrorCode = $errorCode
+                })
+        }
+        $d.SystemPolicies = $policyFacts.ToArray()
+    }
+    catch {
+        $d.SystemPolicies = @(
+            [ordered]@{ Name = 'ProcessCreation'; SubcategoryGuid = '0CCE922B-69AE-11D9-BED3-505054503030'; State = 'UNKNOWN'; Success = $null; Failure = $null; ReadState = 'UNAVAILABLE'; ErrorCode = 'API_UNAVAILABLE' }
+            [ordered]@{ Name = 'Logon'; SubcategoryGuid = '0CCE9215-69AE-11D9-BED3-505054503030'; State = 'UNKNOWN'; Success = $null; Failure = $null; ReadState = 'UNAVAILABLE'; ErrorCode = 'API_UNAVAILABLE' }
+        )
+    }
+
+    $commandLinePolicy = [ordered]@{ State = 'UNKNOWN'; Enabled = $null; ReadState = 'OK'; ErrorCode = ''; RegistryView = '64-bit' }
+    if (-not [Environment]::Is64BitOperatingSystem -or -not [Environment]::Is64BitProcess) {
+        $commandLinePolicy.ReadState = 'UNAVAILABLE'
+        $commandLinePolicy.ErrorCode = 'UNSUPPORTED_REGISTRY_VIEW'
+        $commandLinePolicy.RegistryView = 'UNKNOWN'
+    }
+    else {
+        try {
+            $settings = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -ErrorAction Stop
+            $value = $settings.PSObject.Properties['ProcessCreationIncludeCmdLine_Enabled']
+            if ($null -eq $value) { $commandLinePolicy.State = 'NOT_CONFIGURED' }
+            elseif ($value.Value -is [int] -and $value.Value -eq 1) {
+                $commandLinePolicy.State = 'ENABLED'
+                $commandLinePolicy.Enabled = $true
+            }
+            elseif ($value.Value -is [int] -and $value.Value -eq 0) {
+                $commandLinePolicy.State = 'DISABLED'
+                $commandLinePolicy.Enabled = $false
+            }
+            else {
+                $commandLinePolicy.ReadState = 'UNKNOWN'
+                $commandLinePolicy.ErrorCode = 'INVALID_VALUE'
+            }
+        }
+        catch {
+            if ("$($_.FullyQualifiedErrorId)" -like 'PathNotFound*' -or
+                $_.Exception -is [System.Management.Automation.ItemNotFoundException]) {
+                $commandLinePolicy.State = 'NOT_CONFIGURED'
+            }
+            else {
+                $exception = $_.Exception
+                $accessDenied = $false
+                while ($exception) {
+                    if ($exception -is [System.UnauthorizedAccessException] -or
+                        ($exception -is [System.ComponentModel.Win32Exception] -and $exception.NativeErrorCode -eq 5) -or
+                        $exception -is [System.Security.SecurityException]) {
+                        $accessDenied = $true
+                    }
+                    $exception = $exception.InnerException
+                }
+                $commandLinePolicy.ReadState = 'ERROR'
+                $commandLinePolicy.ErrorCode = if ($accessDenied) { 'ACCESS_DENIED' } else { 'REGISTRY_READ_FAILED' }
+            }
+        }
+    }
+    $d.CommandLinePolicy = $commandLinePolicy
+    $d.Coverage = [ordered]@{
+        ExpectedPolicies = 2
+        ObservedPolicies = @($policyFacts | Where-Object { $_.ReadState -eq 'OK' }).Count
+        InterpretablePolicies = @($policyFacts | Where-Object { $_.ReadState -eq 'OK' -and $_.State -ne 'UNKNOWN' }).Count
+        CommandLinePolicyReadState = $commandLinePolicy.ReadState
+    }
+
+    if (@($d.SystemPolicies | Where-Object { $_.ReadState -eq 'UNAVAILABLE' }).Count) {
+        $res.State = 'UNAVAILABLE'
+        $res.Detail = 'The locale-independent system audit policy API is unavailable.'
+    }
+    elseif ($d.Coverage.InterpretablePolicies -ne 2 -or $commandLinePolicy.ReadState -ne 'OK' -or $commandLinePolicy.State -eq 'UNKNOWN') {
+        $res.State = 'LIMITED'
+        $res.Detail = 'One or more audit policy values could not be read or interpreted.'
+    }
+    $res
+}
+
     # Probe config.smb 0.6.0: src/probes/config/Smb
 function Get-IceConfigSmb {
     # Probe config.smb: SMB server and client configuration (signing, encryption, Multichannel), the signing algorithm
@@ -1724,11 +2157,12 @@ function Test-IceWssbPayloadWithinBudget {
 
 function Invoke-IceProbeSet {
     # Runs on the target, inside the collect script block, after the probe functions. Read-only, Windows PowerShell 5.1,
-    # no script-scope variables, no output leaks. WSSB opt-in probes run in bounded child processes; other probes retain the
-    # existing in-process behavior. Returns the facts as ONE compressed JSON string (Design section 6.2).
+    # no script-scope variables, no output leaks. WSSB opt-in probes and probes with a time limit (-Limit: probe id -> TimeoutSec,
+    # MinBuild) run in child processes with a time budget; ending one is tried and can fail (PROCESS_CLEANUP_FAILED). Other probes run in this process. Returns the facts as ONE compressed JSON string (Design section 6.2).
     param(
         [System.Collections.IDictionary]$ProbeMap,
         [System.Collections.IDictionary]$OptIn = @{},
+        [System.Collections.IDictionary]$Limit = @{},
         [string]$OptionsJson = '',
         [string]$Transport = 'local',
         [string]$Target = '',
@@ -1757,6 +2191,7 @@ function Invoke-IceProbeSet {
     $wssbTimer = $null
     $wssbBudgetHit = $false
     $wssbPayloadFailure = $false
+    $childBlocked = $false
     foreach ($probeId in @($ProbeMap.Keys)) {
         # An opt-in probe (metadata OptIn, for example Hunt) runs only when its option is on, and leaves no fact otherwise.
         if ($OptIn -and $OptIn.Contains($probeId) -and -not $opt[[string]$OptIn[$probeId]]) { continue }
@@ -1765,11 +2200,25 @@ function Invoke-IceProbeSet {
         $res = $null; $extra = 0
         try {
             $cmd = Get-Command -Name $fn -CommandType Function -ErrorAction Stop
+            $lim = if ($Limit -and $Limit.Contains($probeId)) { $Limit[$probeId] } else { @{} }
+            # MinBuild: the build inventory.os has just read. Without it the probe runs: it is read-only and says what it cannot read.
+            $osBuild = 0
+            if ($lim['MinBuild'] -and $probes.Contains('inventory.os') -and $probes['inventory.os']['Data']) { $osBuild = [int]($probes['inventory.os']['Data']['Build'] -as [int]) }
             $isWssbProbe = $opt['WSSB'] -and $OptIn -and $OptIn.Contains($probeId) -and $OptIn[$probeId] -eq 'WSSB'
-            if ($isWssbProbe) {
-                if (-not $wssbTimer) { $wssbTimer = [Diagnostics.Stopwatch]::StartNew() }
-                $remainingMs = $WssbTimeBudgetMs - [int][math]::Ceiling($wssbTimer.Elapsed.TotalMilliseconds)
-                if ($wssbBudgetHit -or $remainingMs -le 0) {
+            if ($lim['MinBuild'] -and $osBuild -gt 0 -and $osBuild -lt [int]$lim['MinBuild']) {
+                $res = @{ Id = $probeId; Version = ''; State = 'NOT APPLICABLE'; Detail = "Not supported on this Windows version (build $osBuild; needs $($lim['MinBuild']) or later)."; Data = @{} }
+            }
+            elseif ($isWssbProbe -or $lim['TimeoutSec']) {
+                # The WSSB probes share one time budget; a probe with a limit of its own has its own.
+                if ($isWssbProbe) {
+                    if (-not $wssbTimer) { $wssbTimer = [Diagnostics.Stopwatch]::StartNew() }
+                    $remainingMs = $WssbTimeBudgetMs - [int][math]::Ceiling($wssbTimer.Elapsed.TotalMilliseconds)
+                }
+                else { $remainingMs = 1000 * [int]$lim['TimeoutSec'] }
+                if ($childBlocked -and -not $isWssbProbe) {
+                    $res = @{ Id = $probeId; Version = ''; State = 'UNAVAILABLE'; Detail = 'Not started: the process of an earlier probe could not be ended.'; Data = @{} }
+                }
+                elseif ($isWssbProbe -and ($wssbBudgetHit -or $remainingMs -le 0)) {
                     $wssbBudgetHit = $true
                     $res = @{ Id = $probeId; Version = ''; State = 'LIMITED'; Detail = 'The WSSB probe time budget was exhausted before this probe ran.'; Data = @{} }
                 }
@@ -1777,16 +2226,19 @@ function Invoke-IceProbeSet {
                     $child = Invoke-IceProbeInChildProcess -FunctionName $fn -Definition $cmd.ScriptBlock `
                         -Options $opt -PassOptions ($cmd.Parameters.ContainsKey('Options')) `
                         -OutputRetentionLimitCharacters $WssbOutputRetentionLimitCharacters -TimeoutMs $remainingMs
-                    if ($child.State -eq 'TIMEOUT') {
+                    if ($child.State -eq 'TIMEOUT' -and -not $isWssbProbe) {
+                        $res = @{ Id = $probeId; Version = ''; State = 'UNAVAILABLE'; Detail = "The probe did not finish within $($lim['TimeoutSec']) s; its process was ended and the collection went on."; Data = @{} }
+                    }
+                    elseif ($child.State -eq 'TIMEOUT') {
                         $wssbBudgetHit = $true
                         $res = @{ Id = $probeId; Version = ''; State = 'LIMITED'; Detail = 'The WSSB probe time budget was reached; collection was stopped.'; Data = @{} }
                     }
                     elseif ($child.State -ne 'COMPLETED') {
-                        if ($child.ErrorCode -in 'PROCESS_CLEANUP_FAILED', 'CHILD_PROCESS_REMAINS') { $wssbBudgetHit = $true }
-                        $res = @{ Id = $probeId; Version = ''; State = 'ERROR'; Detail = "The WSSB probe process failed ($($child.ErrorCode))."; Data = @{} }
+                        if ($child.ErrorCode -in 'PROCESS_CLEANUP_FAILED', 'CHILD_PROCESS_REMAINS') { $wssbBudgetHit = $true; $childBlocked = $true }
+                        $res = @{ Id = $probeId; Version = ''; State = 'ERROR'; Detail = "The $(if ($isWssbProbe) { 'WSSB ' })probe process failed ($($child.ErrorCode))."; Data = @{} }
                     }
                     else {
-                        $out = @($child.Output)
+                        $out = @($child.Output | Where-Object { $null -ne $_ })
                         $hits = @($out | Where-Object {
                                 if ($_ -is [System.Collections.IDictionary]) { $_.Contains('State') -and $_.Contains('Data') }
                                 else { $null -ne $_.PSObject.Properties['State'] -and $null -ne $_.PSObject.Properties['Data'] }
@@ -1879,11 +2331,19 @@ function Invoke-IceProbeSet {
     $IceProbeMap = [ordered]@{
         'inventory.os' = 'Get-IceInventoryOs'
         'patch.reboot' = 'Get-IcePatchReboot'
+        'config.firewall' = 'Get-IceConfigFirewall'
+        'config.audit' = 'Get-IceConfigAudit'
         'config.smb' = 'Get-IceConfigSmb'
     }
     $IceProbeOptIn = @{
+        'config.firewall' = 'ServerSettings'
+        'config.audit' = 'ServerSettings'
     }
-    Invoke-IceProbeSet -ProbeMap $IceProbeMap -OptIn $IceProbeOptIn -OptionsJson $OptionsJson -Transport $Transport -Target $Target
+    $IceProbeLimit = @{
+        'config.firewall' = @{ TimeoutSec = 20; MinBuild = 14393 }
+        'config.audit' = @{ TimeoutSec = 20; MinBuild = 14393 }
+    }
+    Invoke-IceProbeSet -ProbeMap $IceProbeMap -OptIn $IceProbeOptIn -Limit $IceProbeLimit -OptionsJson $OptionsJson -Transport $Transport -Target $Target
 }
 #endregion
 
@@ -1974,7 +2434,7 @@ function Get-IceActionLevel {
 
 function Get-IceRmmExitCode {
     # -RMM exit code: 2 = INVESTIGATE / PATCH REQUIRED / ESCALATE, 1 = anything else not PATCHED, NOT EXPOSED or NO PATCH
-    # VERDICT (hunt campaigns only), or an incomplete -DeepHunt (HuntIncomplete), 0 = all clear.
+    # VERDICT (hunt campaigns only), or an incomplete -DeepHunt (HuntIncomplete), 0 = no action.
     param([string[]]$Action, [switch]$HuntIncomplete)
     $list = @($Action)
     if (@($list | Where-Object { $_ -in 'INVESTIGATE', 'PATCH REQUIRED', 'ESCALATE' }).Count) { return 2 }
@@ -3349,6 +3809,204 @@ function Get-IceCombinedHuntStatus {
 }
 #endregion
 
+#region core/Lifecycle.ps1 ---------------------------------------------------------------------------------------
+# Lifecycle (scanning machine): how long Microsoft supports the Windows version of a server, from the embedded catalog
+# (catalogs/lifecycle, $IceLifecycle) and the facts of inventory.os. Information only: it never changes an action, the order
+# of the servers or the -RMM exit code.
+
+$IceLifecycleSoonDays = 180    # ENDING SOON from this many days before the end of extended support
+
+function Get-IceLifecycle {
+    # The support state of one server on the day it was read (Pacific time, as Microsoft's dates): Product, State, MainstreamEnd,
+    # SupportEnd (extended support), EsuEnd, Text and Source. The state follows extended support: security updates go on until then. $null in a build without the catalog and for a server that could not be read.
+    #   SUPPORTED       extended support has more than $IceLifecycleSoonDays days left
+    #   ENDING SOON     extended support ends within that time
+    #   ESU ONLY        extended support has ended; updates only with paid ESU, which is not checked
+    #   OUT OF SUPPORT  no updates from Microsoft any more
+    #   UNKNOWN         the version could not be read or is not in the catalog
+    param([Parameter(Mandatory = $true)]$Server, $Catalog = $IceLifecycle)
+    if (-not $Catalog -or $Server.Error) { return $null }
+    $res = [pscustomobject][ordered]@{ Product = ''; State = 'UNKNOWN'; MainstreamEnd = ''; SupportEnd = ''; EsuEnd = ''; Text = ''; Source = '' }
+    $os = Get-IceProbeData -Server $Server -Id 'inventory.os'
+    if (-not $os -or -not $os.Build -or -not "$($os.Caption)") { $res.Text = 'The Windows version could not be read.'; return $res }
+    # Name and build must both fit: Windows clients, Azure Stack HCI and other releases share build numbers with Windows Server.
+    $caption = "$($os.Caption)" -replace '\(R\)|[^\x20-\x7E]', '' -replace '\s+', ' '
+    $row = @($Catalog.Rows | Where-Object { "$($_.Build)" -eq "$($os.Build)" -and $caption -match ('\b' + [regex]::Escape("$($_.Product)") + '\b') }) | Select-Object -First 1
+    if (-not $row) { $res.Text = 'This Windows version is not in the lifecycle catalog.'; return $res }
+
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    # Microsoft's dates are Pacific dates, so the day of the reading is too: the result does not depend on the time zone of
+    # the server or of the scanning machine.
+    $read = ConvertTo-IceDateTime $Server.Meta.CollectedAt
+    if ($null -eq $read) { $read = Get-Date }
+    $day = [TimeZoneInfo]::ConvertTime([datetime]$read, [TimeZoneInfo]::FindSystemTimeZoneById('Pacific Standard Time')).Date
+    $end = [datetime]::ParseExact("$($row.ExtendedEnd)", 'yyyy-MM-dd', $inv)
+    $res.Product = "$($row.Product)"; $res.MainstreamEnd = "$($row.MainstreamEnd)"; $res.SupportEnd = "$($row.ExtendedEnd)"; $res.EsuEnd = "$($row.EsuEnd)"; $res.Source = "$($row.Source)"
+    $left = [int]($end - $day).TotalDays
+    if ($left -ge 0) {
+        $res.State = if ($left -le $IceLifecycleSoonDays) { 'ENDING SOON' } else { 'SUPPORTED' }
+        $res.Text = "Extended support ends $($row.ExtendedEnd)$(if ($res.State -eq 'ENDING SOON') { " ($left days left)" })."
+        if ($res.State -eq 'ENDING SOON' -and $res.EsuEnd) { $res.Text += " Paid Extended Security Updates (ESU) are offered until $($res.EsuEnd)." }
+    }
+    elseif ($res.EsuEnd -and $day -le [datetime]::ParseExact($res.EsuEnd, 'yyyy-MM-dd', $inv)) {
+        $res.State = 'ESU ONLY'
+        $res.Text = "Extended support ended $($row.ExtendedEnd). Updates need paid Extended Security Updates (ESU), offered until $($res.EsuEnd); not checked on the server."
+    }
+    else {
+        $res.State = 'OUT OF SUPPORT'
+        $res.Text = "Extended support ended $($row.ExtendedEnd)$(if ($res.EsuEnd) { " and Extended Security Updates (ESU) ended $($res.EsuEnd)" })."
+    }
+    if ($res.MainstreamEnd) {
+        $over = $day -gt [datetime]::ParseExact($res.MainstreamEnd, 'yyyy-MM-dd', $inv)
+        $res.Text = "Mainstream support $(if ($over) { 'ended' } else { 'ends' }) $($res.MainstreamEnd). $($res.Text)"
+    }
+    $res
+}
+
+function Get-IceLifecycleLevel {
+    # Badge colour of a support state. Never 'bad': the state is information, not an action.
+    param([string]$State)
+    switch ($State) { 'SUPPORTED' { 'good' } 'ENDING SOON' { 'warn' } 'ESU ONLY' { 'warn' } 'OUT OF SUPPORT' { 'warn' } default { 'mute' } }
+}
+
+function Get-IceLifecycleSection {
+    # The report box with one row per Windows version, all servers of the run counted (also those the server table hides).
+    # '' when no server has a support state, so a build without the catalog looks as before.
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()]$Verdict)
+    $all = @($Verdict | Where-Object { $_ })
+    $known = @($all | Where-Object { $_.Lifecycle })
+    if (-not $known.Count) { return '' }
+    $rank = @{ 'OUT OF SUPPORT' = 0; 'ESU ONLY' = 1; 'ENDING SOON' = 2; 'UNKNOWN' = 3; 'SUPPORTED' = 4 }
+    # The day a server was read can differ within a long run, so the state is part of the group.
+    $groups = @($known | Group-Object { '{0}|{1}|{2}' -f $rank["$($_.Lifecycle.State)"], $_.Lifecycle.SupportEnd, $_.Lifecycle.Product } | Sort-Object Name)
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('<section class="legend" id="lifecycle"><h2>Windows support</h2><p class="muted">Information only: it does not change the action of a server. All servers of this run are counted, also those the server table hides.</p><div class="scroll"><table><thead><tr><th>Windows version</th><th>Servers</th><th>Support</th><th>Mainstream support ends</th><th>Extended support ends</th><th>ESU ends</th><th>Source</th></tr></thead><tbody>')
+    foreach ($g in $groups) {
+        $l = $g.Group[0].Lifecycle
+        $src = if ("$($l.Source)" -match '^https://') { '<a href="{0}">Microsoft Lifecycle</a>' -f (ConvertTo-IceHtmlText $l.Source) } else { '' }
+        [void]$sb.AppendFormat('<tr><td>{0}</td><td>{1}</td><td>{2}</td><td class="nw">{3}</td><td class="nw">{4}</td><td class="nw">{5}</td><td>{6}</td></tr>',
+            (ConvertTo-IceHtmlText $(if ($l.Product) { $l.Product } else { 'Not in the catalog or not read' })), $g.Count, (Get-IceBadge $l.State (Get-IceLifecycleLevel $l.State)),
+            (ConvertTo-IceHtmlText $l.MainstreamEnd), (ConvertTo-IceHtmlText $l.SupportEnd), (ConvertTo-IceHtmlText $(if ($l.EsuEnd) { $l.EsuEnd } elseif ($l.Product) { 'none listed' } else { '' })), $src)
+    }
+    [void]$sb.Append('</tbody></table></div><ul><li>The dates are the last day of support in Pacific time, as Microsoft gives them. After mainstream support, security updates go on until extended support ends; the column Support follows extended support.</li><li>ESU (Extended Security Updates) is a paid service. Whether a server has it is not checked.</li>')
+    $unread = $all.Count - $known.Count
+    if ($unread) { [void]$sb.AppendFormat('<li>{0} server(s) could not be read and are not counted.</li>', $unread) }
+    [void]$sb.Append('</ul></section>')
+    $sb.ToString()
+}
+#endregion
+
+#region core/Settings.ps1 ----------------------------------------------------------------------------------------
+# Server settings (scanning machine): Windows Firewall and audit policy per server, from the baseline probes config.firewall
+# and config.audit. Information only: it never changes an action, the manual checks, the order of the servers or the -RMM
+# exit code. What could not be read is UNKNOWN, never ON or OFF.
+
+$IceSettingProbes = [string[]]@('config.firewall', 'config.audit')
+
+function Get-IceSettingState {
+    # The value when a probe has no data: NOT SUPPORTED (this Windows version is not covered), otherwise UNKNOWN. '' when the
+    # probe has data.
+    param($Server, [string]$Id)
+    $p = Get-IceProbeResult -Server $Server -Id $Id
+    if ($p -and "$($p.State)" -eq 'NOT APPLICABLE') { return 'NOT SUPPORTED' }
+    if (-not (Get-IceProbeData -Server $Server -Id $Id)) { return 'UNKNOWN' }
+    ''
+}
+
+function Get-IceFirewallSetting {
+    # State and Text of Windows Firewall: ON, ON - INBOUND ALLOWED, ON - INBOUND UNKNOWN, PARTLY OFF (only in profiles not in use), OFF IN USE (a
+    # profile in use), OFF (every profile), SERVICE NOT RUNNING, UNKNOWN or NOT SUPPORTED.
+    param([Parameter(Mandatory = $true)]$Server)
+    $state = Get-IceSettingState -Server $Server -Id 'config.firewall'
+    if ($state) { return [pscustomobject]@{ State = $state; Text = $(if ($state -eq 'UNKNOWN') { 'The firewall could not be read.' } else { 'Not read on this Windows version.' }) } }
+    $d = Get-IceProbeData -Server $Server -Id 'config.firewall'
+    $rows = @($d.Profiles | Where-Object { $_ })
+    $off = @($rows | Where-Object { $_.EnabledState -eq 'OK' -and $_.Enabled -eq $false } | ForEach-Object { "$($_.Name)" })
+    $on = @($rows | Where-Object { $_.EnabledState -eq 'OK' -and $_.Enabled -eq $true })
+    $unread = @('Domain', 'Private', 'Public' | Where-Object { $_ -notin (@($off) + @($on | ForEach-Object { "$($_.Name)" })) })
+    $open = @($on | Where-Object { $_.DefaultInboundAction -eq 'Allow' } | ForEach-Object { "$($_.Name)" })
+    $noAction = @($on | Where-Object { $_.InboundActionState -ne 'OK' } | ForEach-Object { "$($_.Name)" })
+    $netRead = "$($d.ActiveNetworkProfiles.ReadState)" -eq 'OK'
+    $active = @($d.ActiveNetworkProfiles.Categories | Where-Object { "$_" -in 'Domain', 'Private', 'Public' })
+    $offInUse = @($off | Where-Object { $_ -in $active })
+    $services = @($d.Services | Where-Object { $_ })
+    $stopped = @($services | Where-Object { $_.ReadState -eq 'OK' -and $_.Status -ne 'Running' } | ForEach-Object { "$($_.Name)" })
+    $noService = @('MpsSvc', 'BFE' | Where-Object { $_ -notin @($services | Where-Object { $_.ReadState -eq 'OK' } | ForEach-Object { "$($_.Name)" }) })
+
+    $state = if ($stopped.Count) { 'SERVICE NOT RUNNING' }
+    elseif ($off.Count -eq 3) { 'OFF' }
+    elseif ($offInUse.Count) { 'OFF IN USE' }
+    elseif ($off.Count) { if ($netRead) { 'PARTLY OFF' } else { 'UNKNOWN' } }
+    elseif ($unread.Count -or $noService.Count) { 'UNKNOWN' }
+    elseif ($open.Count) { 'ON - INBOUND ALLOWED' }
+    elseif ($noAction.Count) { 'ON - INBOUND UNKNOWN' }
+    else { 'ON' }
+    $t = New-Object System.Collections.Generic.List[string]
+    if ($stopped.Count) { $t.Add("Service not running: $($stopped -join ', ').") }
+    if ($off.Count) { $t.Add("Off in profile: $($off -join ', ').") }
+    if ($unread.Count) { $t.Add("Could not be read in profile: $($unread -join ', ').") }
+    if ($open.Count) { $t.Add("Inbound traffic is allowed by default in profile: $($open -join ', ').") }
+    if ($noAction.Count) { $t.Add("Default inbound action not known in profile: $($noAction -join ', ').") }
+    if ($noService.Count) { $t.Add("Service state could not be read: $($noService -join ', ').") }
+    $t.Add($(if (-not $netRead) { 'The profiles in use could not be read.' } elseif ($active.Count) { "In use: $($active -join ', ')." } else { 'No network profile in use was seen.' }))
+    [pscustomobject]@{ State = $state; Text = ($t.ToArray() -join ' ') }
+}
+
+function Get-IceServerSetting {
+    # The settings of one server: Firewall, FirewallText, ProcessCreation, CommandLine, Logon and AuditText. $null for a server
+    # that could not be read and when the probes were not run (-SkipServerSettings, or facts from an older build).
+    param([Parameter(Mandatory = $true)]$Server)
+    if ($Server.Error) { return $null }
+    if (-not @($IceSettingProbes | Where-Object { Get-IceProbeResult -Server $Server -Id $_ }).Count) { return $null }
+    $fw = Get-IceFirewallSetting -Server $Server
+    $res = [pscustomobject][ordered]@{ Firewall = $fw.State; FirewallText = $fw.Text; ProcessCreation = ''; CommandLine = ''; Logon = ''; AuditText = '' }
+    $none = Get-IceSettingState -Server $Server -Id 'config.audit'
+    if ($none) {
+        $res.ProcessCreation = $none; $res.CommandLine = $none; $res.Logon = $none
+        $res.AuditText = if ($none -eq 'UNKNOWN') { 'The audit policy could not be read.' } else { 'Not read on this Windows version.' }
+        return $res
+    }
+    $d = Get-IceProbeData -Server $Server -Id 'config.audit'
+    $words = @{ SUCCESS = 'SUCCESS'; FAILURE = 'FAILURE ONLY'; SUCCESS_AND_FAILURE = 'SUCCESS AND FAILURE'; NONE = 'OFF' }
+    foreach ($n in 'ProcessCreation', 'Logon') {
+        $row = @($d.SystemPolicies | Where-Object { $_ -and $_.Name -eq $n -and $_.ReadState -eq 'OK' }) | Select-Object -First 1
+        $res.$n = if ($row -and $words.ContainsKey("$($row.State)")) { $words["$($row.State)"] } else { 'UNKNOWN' }
+    }
+    $cmd = $d.CommandLinePolicy
+    $res.CommandLine = if (-not $cmd -or $cmd.ReadState -ne 'OK') { 'UNKNOWN' }
+    elseif ($cmd.State -eq 'ENABLED') { 'ON' } elseif ($cmd.State -eq 'DISABLED') { 'OFF' } elseif ($cmd.State -eq 'NOT_CONFIGURED') { 'NOT CONFIGURED' } else { 'UNKNOWN' }
+    $res.AuditText = 'Process creation: {0}. Command line: {1}. Logon: {2}.' -f $res.ProcessCreation, $res.CommandLine, $res.Logon
+    if ($res.ProcessCreation -in 'OFF', 'FAILURE ONLY') { $res.AuditText += ' New processes are not written to the Security log (event 4688).' }
+    $res
+}
+
+function Get-IceSettingLevel {
+    # Badge colour of a setting. Never 'bad': it is information, not an action.
+    param([string]$State)
+    if ($State -in 'ON', 'SUCCESS', 'SUCCESS AND FAILURE') { 'good' } elseif ($State -in 'UNKNOWN', 'NOT SUPPORTED', 'ON - INBOUND UNKNOWN') { 'mute' } else { 'warn' }
+}
+
+function Get-IceSettingSection {
+    # The report box that counts the servers per setting and value, all servers of the run. '' when nothing was read.
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()]$Verdict)
+    $all = @($Verdict | Where-Object { $_ })
+    $known = @($all | Where-Object { $_.Settings })
+    if (-not $known.Count) { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('<section class="legend" id="settings"><h2>Firewall and auditing</h2><p class="muted">Information only: it does not change the action of a server. All servers of this run are counted, also those the server table hides. The server details and Summary.csv show each server.</p><div class="scroll"><table><thead><tr><th>Setting</th><th>State and number of servers</th></tr></thead><tbody>')
+    foreach ($s in @(@('Windows Firewall', 'Firewall'), @('Audit: process creation', 'ProcessCreation'), @('Audit: command line of new processes', 'CommandLine'), @('Audit: logon', 'Logon'))) {
+        $key = $s[1]
+        $cells = @($known | Group-Object { "$($_.Settings.$key)" } | Sort-Object @{ Expression = 'Count'; Descending = $true }, Name | ForEach-Object { '<span class="nw">{0} {1}</span>' -f (Get-IceBadge $_.Name (Get-IceSettingLevel $_.Name)), $_.Count })
+        [void]$sb.AppendFormat('<tr><td>{0}</td><td>{1}</td></tr>', (ConvertTo-IceHtmlText $s[0]), ($cells -join ' &nbsp; '))
+    }
+    [void]$sb.Append('</tbody></table></div><ul><li>OFF IN USE: the firewall is off in a network profile the server uses now. PARTLY OFF: only in profiles it does not use now. INBOUND ALLOWED or UNKNOWN: what the firewall does with inbound traffic that no rule covers. Another firewall is not seen here.</li><li>The audit policy says what Windows is set to log. It does not prove that the events are there. Without process creation, a hunt cannot see new processes in the Security log.</li><li>UNKNOWN: could not be read. NOT SUPPORTED: not read on this Windows version.</li>')
+    $unread = $all.Count - $known.Count
+    if ($unread) { [void]$sb.AppendFormat('<li>{0} server(s) could not be read and are not counted.</li>', $unread) }
+    [void]$sb.Append('</ul></section>')
+    $sb.ToString()
+}
+#endregion
+
 #region core/Evaluate.ps1 ----------------------------------------------------------------------------------------
 # Evaluation (scanning machine): facts -> verdicts. Every campaign's rules run against the facts of each server; the
 # engine adds what is true for every campaign (unreachable server, not elevated, probes that could not read) and picks
@@ -3570,6 +4228,9 @@ function Invoke-IceEvaluation {
             # A hunt probe that could not read everything is a blind spot of the hunt (HuntGaps, Coverage.csv), not a
             # manual check of its own; a failed hunt probe (ERROR) still is.
             if ($p.Id -like 'hunt.*' -and $p.State -in 'UNAVAILABLE', 'LIMITED') { continue }
+            # The firewall and audit settings are information: what could not be read is UNKNOWN there, not a manual check of a
+            # campaign. With -WSSB they are evidence of the profile and are reported like every other probe.
+            if ($p.Id -in $IceSettingProbes -and -not [bool]$Options.WSSB) { continue }
             if ($p.State -in 'ERROR', 'UNAVAILABLE') { $manual.Add("Probe $($p.Id) $($p.State): $($p.Detail)".Trim()) }
             elseif ($p.State -eq 'LIMITED') { $notes.Add("Probe $($p.Id) LIMITED: $($p.Detail)".Trim()) }
             elseif ($p.State -notin $IceProbeStates) { $manual.Add("Probe $($p.Id) returned the unknown state '$($p.State)'.") }
@@ -3643,6 +4304,8 @@ function Invoke-IceEvaluation {
         Build         = $view.Build
         LastBoot      = $view.LastBoot
         RebootPending = $view.RebootPending
+        Lifecycle     = Get-IceLifecycle -Server $Server
+        Settings      = Get-IceServerSetting -Server $Server
         Probes        = $probes
         ProbesOk      = @($probes | Where-Object { $_.State -in 'OK', 'NOT APPLICABLE' }).Count
         ProbesNotOk   = @($probes | Where-Object { $_.State -notin 'OK', 'NOT APPLICABLE' }).Count
@@ -3737,7 +4400,7 @@ function Export-IceSummary {
     $tool = Get-IceScanTool $Build
     $campCols = @(Get-IceSummaryCampaignColumn $Campaign)
     $cols = @('ComputerName', 'Action') + @($campCols | ForEach-Object { $_.Header }) +
-    @('OS', 'Build', 'LastBoot', 'RebootPending', 'HuntStatus', 'HuntEvidence', 'HuntGaps', 'HuntQueries', 'ProbesOk', 'ProbesNotOk', 'ManualChecks', 'ScanError', 'CollectedAt', 'Transport', 'Elevated', 'ScanSeconds', 'ScanTool')
+    @('OS', 'Build', 'LastBoot', 'RebootPending', 'WindowsSupport', 'WindowsMainstreamEnd', 'WindowsSupportEnd', 'Firewall', 'AuditProcessCreation', 'AuditCommandLine', 'AuditLogon', 'HuntStatus', 'HuntEvidence', 'HuntGaps', 'HuntQueries', 'ProbesOk', 'ProbesNotOk', 'ManualChecks', 'ScanError', 'CollectedAt', 'Transport', 'Elevated', 'ScanSeconds', 'ScanTool')
     $rows = @(foreach ($v in @($Verdict)) {
             $row = [ordered]@{ ComputerName = $v.ComputerName; Action = $v.Action }
             foreach ($cc in $campCols) {
@@ -3754,6 +4417,8 @@ function Export-IceSummary {
                 }
             }
             $row.OS = $v.OS; $row.Build = $v.Build; $row.LastBoot = $v.LastBoot; $row.RebootPending = Get-IceYesNo $v.RebootPending
+            $row.WindowsSupport = "$($v.Lifecycle.State)"; $row.WindowsMainstreamEnd = "$($v.Lifecycle.MainstreamEnd)"; $row.WindowsSupportEnd = "$($v.Lifecycle.SupportEnd)"
+            $row.Firewall = "$($v.Settings.Firewall)"; $row.AuditProcessCreation = "$($v.Settings.ProcessCreation)"; $row.AuditCommandLine = "$($v.Settings.CommandLine)"; $row.AuditLogon = "$($v.Settings.Logon)"
             $row.HuntStatus = $(if ($v.HuntStatus) { $v.HuntStatus } else { 'NOT RUN' }); $row.HuntEvidence = $v.HuntEvidence; $row.HuntGaps = $v.HuntGaps; $row.HuntQueries = $v.HuntQueries
             $row.ProbesOk = $v.ProbesOk; $row.ProbesNotOk = $v.ProbesNotOk; $row.ManualChecks = (@($v.ManualChecks) -join ' | ')
             $row.ScanError = $v.ScanError; $row.CollectedAt = $v.CollectedAt; $row.Transport = $v.Transport; $row.Elevated = Get-IceYesNo $v.Elevated
@@ -4245,6 +4910,10 @@ function New-IceHtmlReport {
     }
     [void]$sb.Append('</tbody></table></div></section>')
 
+    # ---- Windows support and settings, after the server table: information next to the verdicts, not one of them ----
+    [void]$sb.Append((Get-IceLifecycleSection $list))
+    [void]$sb.Append((Get-IceSettingSection $list))
+
     # ---- Per-server details ----
     [void]$sb.Append('<section><h2>Server details</h2>')
     foreach ($v in $list) {
@@ -4253,6 +4922,10 @@ function New-IceHtmlReport {
         [void]$sb.AppendFormat('<div class="kv"><b>Reached as</b><span>{0}</span><b>Collected</b><span>{1}</span><b>Transport</b><span>{2}</span><b>Elevated</b><span>{3}</span><b>OS</b><span>{4}</span><b>Build</b><span>{5}</span><b>Last boot</b><span>{6}</span>',
             (ConvertTo-IceHtmlText $v.Target), (ConvertTo-IceHtmlText $v.CollectedAt), (ConvertTo-IceHtmlText $v.Transport), (ConvertTo-IceHtmlText (Get-IceYesNo $v.Elevated)),
             (ConvertTo-IceHtmlText $v.OS), (ConvertTo-IceHtmlText $v.Build), (ConvertTo-IceHtmlText $v.LastBoot))
+        if ($v.Lifecycle) { [void]$sb.AppendFormat('<b>Windows support</b><span>{0} {1}</span>', (Get-IceBadge $v.Lifecycle.State (Get-IceLifecycleLevel $v.Lifecycle.State)), (ConvertTo-IceHtmlText $v.Lifecycle.Text)) }
+        if ($v.Settings) {
+            [void]$sb.AppendFormat('<b>Windows Firewall</b><span>{0} {1}</span><b>Auditing</b><span>{2}</span>', (Get-IceBadge $v.Settings.Firewall (Get-IceSettingLevel $v.Settings.Firewall)), (ConvertTo-IceHtmlText $v.Settings.FirewallText), (ConvertTo-IceHtmlText $v.Settings.AuditText))
+        }
         if ($v.ScanError) { [void]$sb.AppendFormat('<b>Error</b><span>{0}</span>', (ConvertTo-IceHtmlText $v.ScanError)) }
         [void]$sb.Append('</div>')
         if (@($v.Campaigns).Count) {
@@ -4466,8 +5139,9 @@ function Get-IceMemberList {
 }
 
 function Add-IceFullTableRow {
-    # Adds the items of one list to a Full\ table: one row per item, ComputerName first.
+    # Adds the items of one list to a Full\ table: one row per item, ComputerName first. A list without items makes no table.
     param([Parameter(Mandatory = $true)][hashtable]$Tables, [Parameter(Mandatory = $true)][string]$Table, [string]$Computer, $Items, [hashtable]$Extra = @{})
+    if (-not @($Items | Where-Object { $null -ne $_ }).Count) { return }
     if (-not $Tables.ContainsKey($Table)) { $Tables[$Table] = @{ Columns = New-Object System.Collections.Generic.List[string]; Rows = New-Object System.Collections.Generic.List[object] } }
     $t = $Tables[$Table]
     foreach ($item in @($Items)) {
@@ -4502,6 +5176,13 @@ function Export-IceFullResult {
         foreach ($p in 'ComputerName', 'Target', 'Action', 'OS', 'Build', 'LastBoot', 'RebootPending', 'HuntStatus', 'HuntEvidence', 'HuntGaps', 'HuntQueries', 'ProbesOk', 'ProbesNotOk', 'CollectedAt', 'Transport', 'Elevated', 'ScanSeconds', 'ScanError') {
             $row[$p] = ConvertTo-IceFlatValue $v.$p
         }
+        $row['WindowsSupport'] = "$($v.Lifecycle.State)"
+        $row['WindowsMainstreamEnd'] = "$($v.Lifecycle.MainstreamEnd)"
+        $row['WindowsSupportEnd'] = "$($v.Lifecycle.SupportEnd)"
+        $row['Firewall'] = "$($v.Settings.Firewall)"
+        $row['AuditProcessCreation'] = "$($v.Settings.ProcessCreation)"
+        $row['AuditCommandLine'] = "$($v.Settings.CommandLine)"
+        $row['AuditLogon'] = "$($v.Settings.Logon)"
         $row['ManualChecks'] = @($v.ManualChecks).Count
         $row['Notes'] = @($v.Notes).Count
         foreach ($cv in @($v.Campaigns | Where-Object { $_ })) {
@@ -4664,6 +5345,8 @@ $iceHuntCampaigns = @(foreach ($c in @($IceCampaigns | Where-Object { Test-IceHu
 $iceOptions = [ordered]@{
     BuildId = $IceBuild.BuildId; Fast = $Fast.IsPresent; FastSince = $(if ($Fast) { Get-IceFastSince $IceCampaigns } else { '' })
     WSSB = $iceWssbActive; WssbOnly = $iceWssbOnly
+    # Firewall and audit settings: always read, unless -SkipServerSettings; the WSSB profile needs them.
+    ServerSettings = (-not $SkipServerSettings.IsPresent -or $iceWssbActive)
     Hunt = $iceHunt; Deep = $DeepHunt.IsPresent; HuntDays = $HuntDays
     HuntSince = $(if ($iceHunt) { ($iceNow.AddDays(-$HuntDays)).ToString('o') } else { '' })
     HuntCampaigns = @($iceHuntCampaigns); HuntRuleValidation = $HuntRuleValidation.IsPresent
@@ -4681,6 +5364,7 @@ if ($iceHunt) {
     }
     if ($HuntRuleValidation) { Write-Host '-HuntRuleValidation: draft hunt rules are evaluated too; their matches go to Hunt-Validation.csv only, never to a verdict.' -ForegroundColor Yellow }
 }
+if ($SkipServerSettings) { Write-Host $(if ($iceWssbActive) { '-SkipServerSettings has no effect with -WSSB: the profile needs the firewall and audit settings.' } else { '-SkipServerSettings: firewall and audit settings are not read.' }) -ForegroundColor DarkCyan }
 if ($Fast) { Write-Host ('-Fast: feature query only where needed, update history and event logs since {0}, remote jobs first.' -f $(if ($iceOptions.FastSince) { $iceOptions.FastSince } else { '(no bound)' })) -ForegroundColor DarkCyan }
 foreach ($n in @($IceCampaignParameterNames)) {
     $iceOptions[$n] = ConvertTo-IceOptionValue (Get-Variable -Name $n -ValueOnly -ErrorAction SilentlyContinue)
