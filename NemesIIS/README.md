@@ -14,6 +14,24 @@ fix tables and version:
 - **2026-12-EtherSnake**: a hunt for the EtherSnake backdoor, which has been seen on servers after NemesIIS exploitation.
   It finds the published implant and loader files by their exact SHA256 hash.
 
+> [!CAUTION]
+> **Known issue in 1.0.1: servers missing the iis2bleed fix (CVE-2026-145705) can be shown as not exposed.**
+>
+> CVE-2026-145705 is being exploited and has been in the CISA Known Exploited Vulnerabilities catalog since 2026-12-16.
+> Version 1.0.1 does not say so, and it can give a too positive result in two cases:
+>
+> - **Servers without IIS.** If the fix is missing, the server gets `NOT EXPOSED - PATCH IN CYCLE`. The flaw is in
+>   HTTP.sys, a Windows component that other programs can use too. Researchers report that programs other than IIS can be
+>   affected, so do not read this result as "not exposed".
+> - **Hotpatches waiting for a restart.** A hotpatch that is registered but not yet active can count as installed. The
+>   server can then get `PATCHED` or `NOT EXPOSED`. This also applies to CVE-2026-105519.
+>
+> **What to do:** install the December 2026 or a later Windows security update on every affected server, with or without
+> IIS, and restart if Windows asks for it. Then compare the OS build with Microsoft's pages for
+> [CVE-2026-145705](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145705) and
+> [CVE-2026-105519](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-105519). Do not rely on `PATCHED` or
+> `NOT EXPOSED` from 1.0.1 alone. A corrected version will follow when it has been tested on real servers.
+
 > [!WARNING]
 > **Disclaimer: read this before you use the script.**
 >
